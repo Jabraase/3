@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Faith &amp; Works — The Righteousness of Abraham</title>
+<style>
+  html,body{margin:0;padding:0;background:#1a1712;}
+  #stage{display:block;margin:0 auto;}
+</style>
+</head>
+<body>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<script>
+'use strict';
+/* ============================================================
+   FAITH & WORKS — The Righteousness of Abraham
+   Deterministic canvas animation, 1920x1080 @ 30fps, 156s.
+   window.SEEK(frame) renders any frame; ?play for live preview.
+   ============================================================ */
+
+const W = 1920, H = 1080, FPS = 30, DUR = 156;
+const TOTAL_FRAMES = DUR * FPS;
+
+const cv = document.getElementById('stage');
+const ctx = cv.getContext('2d');
+
+/* ---------- palette ---------- */
+const BG     = '#f4eee1';
+const BG_LO  = '#ece3d0';
+const INK    = '#2b241a';
+const INK2   = 'rgba(43,36,26,0.62)';
+const INK3   = 'rgba(43,36,26,0.38)';
+const TERRA  = '#b0512b';
+const SLATE  = '#4b6373';
+const OLIVE  = '#77683b';
+const BRONZE = '#8a6d4a';
+const CREAM  = '#faf6ec';
+
+/* ---------- easing ---------- */
+const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+const E = {
+  linear:  t => t,
+  inOutC:  t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2,3)/2,
+  outC:    t => 1 - Math.pow(1-t,3),
+  outQ:    t => 1 - Math.pow(1-t,5),
+  outExpo: t => t >= 1 ? 1 : 1 - Math.pow(2,-10*t),
+  inOutQ:  t => t < .5 ? 16*t*t*t*t*t : 1 - Math.pow(-2*t+2,5)/2,
+  outBack: t => { const c = 1.35; return 1 + (c+1)*Math.pow(t-1,3) + c*Math.pow(t-1,2); },
+};
+/* progress helper: 0..1 across [t0, t0+d] of local time t */
+const P = (t, t0, d, ease) => (ease || E.outC)(clamp01((t - t0)/d));
+
+/* ---------- seeded PRNG ---------- */
+function mulberry(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+  let z = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  z = z + Math.imul(z ^ z >>> 7, 61 | z) ^ z;
+  return ((z ^ z >>> 14) >>> 0) / 4294967296; }; }
+
+/* ---------- grain tile (static, precomputed) ---------- */
+const grainC = document.createElement('canvas');
+grainC.width = grainC.height = 512;
+(function(){
+  const g = grainC.getContext('2d');
+  const img = g.createImageData(512,512);
+  const rnd = mulberry(7013);
+  for (let i = 0; i < img.data.length; i += 4){
+    const v = 118 + rnd()*36;
+    img.data[i] = img.data[i+1] = img.data[i+2] = v;
+    img.data[i+3] = 255;
+  }
+  g.putImageData(img,0,0);
+})();
+
+/* ---------- fonts ---------- */
+function font(weight, px, family, italic){
+  return `${italic ? 'italic ' : ''}${weight} ${px}px "${family}"`;
+}
+const DISPLAY = 'Cormorant Garamond';
+const SERIF   = 'EB Garamond';
+const SANS    = 'Inter';
+
+/* ---------- text helpers ---------- */
+function tracked(str, x, y, spacing, align){
+  // letter-spaced text (for kickers). align: 'center'|'left'
+  let widths = [], total = 0;
+  for (const ch of str){ const w = ctx.measureText(ch).width; widths.push(w); total += w + spacing; }
+  total -= spacing;
+  let cx = align === 'left' ? x : x - total/2;
+  let i = 0;
+  for (const ch of str){ ctx.fillText(ch, cx, y); cx += widths[i++] + spacing; }
+  return total;
+}
+function trackedWidth(str, spacing){
+  let total = 0;
+  for (const ch of str) total += ctx.measureText(ch).width + spacing;
+  return total - spacing;
+}
+function wrap(str, maxW){
+  const words = str.split(' ');
+  const lines = []; let line = '';
+  for (const w of words){
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line){ lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/* masked line-rise reveal: each line slides up into a clip window */
+function revealLines(lines, x, y0, lineH, t, t0, stagger, dpl, align){
+  ctx.textAlign = align || 'center';
+  lines.forEach((ln, i) => {
+    const p = P(t, t0 + i*stagger, dpl || 0.85, E.outQ);
+    if (p <= 0) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, y0 + i*lineH - lineH*0.86, W, lineH*1.12);
+    ctx.clip();
+    ctx.globalAlpha *= Math.min(1, p*1.6);
+    ctx.fillText(ln, x, y0 + i*lineH + (1-p)*lineH*0.85);
+    ctx.restore();
+  });
+}
+
+/* kicker: small-caps sans label with side rules */
+function kicker(str, cx, y, t, t0, color){
+  const p = P(t, t0, 0.9, E.outQ);
+  if (p <= 0) return;
+  ctx.save();
+  ctx.globalAlpha *= p;
+  ctx.font = font(600, 25, SANS);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = color || BRONZE;
+  const sp = 8;
+  const tw = trackedWidth(str, sp);
+  tracked(str, cx - tw/2, y + (1-p)*14, sp, 'left');
+  const rp = P(t, t0 + 0.25, 0.9, E.outQ);
+  const rl = 52 * rp;
+  ctx.strokeStyle = color || BRONZE;
+  ctx.lineWidth = 1.4;
+  ctx.globalAlpha *= 0.75;
+  ctx.beginPath();
+  ctx.moveTo(cx - tw/2 - 28 - rl, y); ctx.lineTo(cx - tw/2 - 28, y);
+  ctx.moveTo(cx + tw/2 + 28, y);      ctx.lineTo(cx + tw/2 + 28 + rl, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* marker highlight sweep behind a region */
+function highlight(x, y, w, h, p, color, alpha){
+  if (p <= 0) return;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha *= (alpha == null ? 0.22 : alpha);
+  const ww = w * E.inOutC(p);
+  ctx.beginPath();
+  const r = h/2 * 0.4;
+  ctx.roundRect(x, y, ww, h, r);
+  ctx.fill();
+  ctx.restore();
+}
+
+/* partial polyline draw */
+function drawPathPartial(pts, p, close){
+  if (p <= 0) return;
+  let total = 0; const segs = [];
+  for (let i = 1; i < pts.length; i++){
+    const d = Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
+    segs.push(d); total += d;
+  }
+  let remain = total * clamp01(p);
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++){
+    if (remain >= segs[i-1]){ ctx.lineTo(pts[i][0], pts[i][1]); remain -= segs[i-1]; }
+    else {
+      const f = remain / segs[i-1];
+      ctx.lineTo(pts[i-1][0] + (pts[i][0]-pts[i-1][0])*f, pts[i-1][1] + (pts[i][1]-pts[i-1][1])*f);
+      remain = 0; break;
+    }
+  }
+  if (close && p >= 1) ctx.closePath();
+  ctx.stroke();
+}
+
+/* 4-point star */
+function star(x, y, r, rot){
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++){
+    const rr = i % 2 === 0 ? r : r*0.32;
+    const a = rot + i * Math.PI/4;
+    const px = x + Math.cos(a)*rr, py = y + Math.sin(a)*rr;
+    i === 0 ? ctx.moveTo(px,py) : ctx.lineTo(px,py);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+/* ============================================================
+   SCENES — each: {start, dur, draw(t)} with t local seconds
+   ============================================================ */
+
+/* ------- S1 · Title (0–12) ------- */
+function s1(t){
+  const cx = W/2;
+  kicker('A  LESSON  FROM  SCRIPTURE', cx, 300, t, 0.5, BRONZE);
+
+  // main title with italic terracotta ampersand
+  const p = P(t, 1.1, 1.2, E.outQ);
+  if (p > 0){
+    ctx.save();
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = font(560, 172, DISPLAY);
+    const wFaith = ctx.measureText('Faith ').width;
+    const wWorks = ctx.measureText(' Works').width;
+    ctx.font = font(500, 150, DISPLAY, true);
+    const wAmp = ctx.measureText('&').width;
+    const totalW = wFaith + wAmp + wWorks;
+    const x0 = cx - totalW/2;
+    const y = 560 + (1-p)*70;
+    ctx.globalAlpha = Math.min(1, p*1.5);
+    ctx.font = font(560, 172, DISPLAY);
+    ctx.fillStyle = INK; ctx.textAlign = 'left';
+    ctx.fillText('Faith ', x0, y);
+    ctx.fillText(' Works', x0 + wFaith + wAmp, y);
+    const pa = P(t, 1.7, 1.0, E.outBack);
+    if (pa > 0){
+      ctx.save();
+      ctx.translate(x0 + wFaith + wAmp/2, y - 52);
+      ctx.scale(pa, pa);
+      ctx.font = font(500, 150, DISPLAY, true);
+      ctx.fillStyle = TERRA; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('&', 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // rule + subtitle
+  const pr = P(t, 2.2, 1.0, E.inOutQ);
+  if (pr > 0){
+    ctx.strokeStyle = BRONZE; ctx.lineWidth = 1.6;
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 260*pr, 640); ctx.lineTo(cx + 260*pr, 640);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 46, SERIF, true);
+  ctx.textBaseline = 'alphabetic';
+  revealLines(['The Righteousness of Abraham'], cx, 720, 60, t, 2.6, 0);
+
+  // fade out
+  const out = P(t, 10.8, 1.0, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ------- S2 · The Tension (12–32) ------- */
+function quoteCard(x, y, w, h, tilt, kickTxt, quote, accent, t, t0, side, hiWord, hiP){
+  const p = P(t, t0, 1.1, E.outQ);
+  if (p <= 0) return;
+  ctx.save();
+  const slide = (1-p) * (side < 0 ? -520 : 520);
+  ctx.translate(x + w/2 + slide, y + h/2 + (1-p)*30);
+  ctx.rotate(tilt * Math.PI/180);
+  ctx.globalAlpha = Math.min(1, p*1.7);
+  // panel
+  ctx.save();
+  ctx.shadowColor = 'rgba(70,50,25,0.20)';
+  ctx.shadowBlur = 34; ctx.shadowOffsetY = 14;
+  ctx.fillStyle = CREAM;
+  ctx.beginPath(); ctx.roundRect(-w/2, -h/2, w, h, 10); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(138,109,74,0.5)'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.roundRect(-w/2, -h/2, w, h, 10); ctx.stroke();
+  // accent top bar
+  ctx.fillStyle = accent;
+  ctx.beginPath(); ctx.roundRect(-w/2, -h/2, w, 10, {tl:10, tr:10, bl:0, br:0}); ctx.fill();
+  // kicker
+  ctx.font = font(600, 22, SANS);
+  ctx.fillStyle = accent; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const tw = trackedWidth(kickTxt, 6);
+  tracked(kickTxt, -tw/2, -h/2 + 66, 6, 'left');
+  // quote lines with optional highlight on a word
+  ctx.font = font(500, 44, SERIF, true);
+  ctx.fillStyle = INK;
+  const lines = wrap(quote, w - 130);
+  const lh = 62;
+  let qy = 66 - (lines.length - 1) * lh / 2;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  lines.forEach((ln, i) => {
+    if (hiWord && ln.includes(hiWord) && hiP > 0){
+      const full = ctx.measureText(ln).width;
+      const idx = ln.indexOf(hiWord);
+      const pre = ctx.measureText(ln.slice(0, idx)).width;
+      const wid = ctx.measureText(hiWord).width;
+      highlight(-full/2 + pre - 8, qy + i*lh - 40, wid + 16, 54, hiP, accent, 0.28);
+    }
+    ctx.fillText(ln, 0, qy + i*lh);
+  });
+  ctx.restore();
+}
+
+function s2(t){
+  const cx = W/2;
+  // intro line
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 58, DISPLAY);
+  const introHold = t < 4.4 ? 1 : 1 - P(t, 4.4, 0.7, E.inOutC);
+  if (introHold > 0){
+    ctx.save();
+    ctx.globalAlpha = introHold;
+    revealLines(['There is a place in Scripture where two writers', 'appear to say opposite things.'],
+      cx, 480, 78, t, 0.5, 0.16);
+    ctx.restore();
+  }
+  if (t < 4.8) return;
+  const tt = t - 4.8;
+  const hiP = P(tt, 3.4, 0.8, E.inOutC);
+  quoteCard(150, 320, 750, 380, -1.4, 'PAUL  ·  ROMANS',
+    'A person is justified by faith, apart from works of the law.',
+    SLATE, tt, 0.1, -1, 'justified', hiP);
+  quoteCard(1020, 320, 750, 380, 1.4, 'JAMES  ·  JAMES 2',
+    'Abraham was justified by works, and not by faith alone.',
+    TERRA, tt, 0.45, 1, 'justified', hiP);
+  // bottom line
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 44, SERIF);
+  revealLines(['The same word — justified — and what reads like a direct denial.'],
+    cx, 870, 56, tt, 4.6, 0);
+  const out = P(t, 19.0, 1.0, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ------- S3 · The Shared Verse (32–48) ------- */
+function s3(t){
+  const cx = W/2;
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 56, DISPLAY);
+  const holdA = t < 3.6 ? 1 : 1 - P(t, 3.6, 0.7, E.inOutC);
+  if (holdA > 0){
+    ctx.save(); ctx.globalAlpha = holdA;
+    revealLines(['Before deciding which writer to follow,', 'notice what they hold in common.'],
+      cx, 490, 76, t, 0.3, 0.16);
+    ctx.restore();
+  }
+  if (t < 4.0) return;
+  const tt = t - 4.0;
+  kicker('GENESIS  15 : 6  —  THE  VERSE  THEY  SHARE', cx, 330, tt, 0.2, BRONZE);
+  // converging arrows from both sides, stopping clear of the verse
+  const ap = P(tt, 0.5, 1.0, E.inOutQ);
+  if (ap > 0){
+    ctx.strokeStyle = 'rgba(138,109,74,0.65)'; ctx.lineWidth = 2;
+    const y = 600;
+    ctx.beginPath();
+    ctx.moveTo(150, y); ctx.lineTo(150 + 250*ap, y);
+    ctx.moveTo(W-150, y); ctx.lineTo(W-150 - 250*ap, y);
+    ctx.stroke();
+    if (ap >= 1){
+      ctx.fillStyle = 'rgba(138,109,74,0.65)';
+      ctx.beginPath(); ctx.moveTo(404, y-7); ctx.lineTo(420, y); ctx.lineTo(404, y+7); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(W-404, y-7); ctx.lineTo(W-420, y); ctx.lineTo(W-404, y+7); ctx.closePath(); ctx.fill();
+    }
+  }
+  // the verse
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 64, SERIF, true);
+  revealLines(['“Abraham believed God, and it was', 'credited to him as righteousness.”'],
+    cx, 560, 86, tt, 1.2, 0.22);
+  // closing thought
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 42, SERIF);
+  revealLines(['Not two camps with two proof-texts —', 'two readings of a single line.'],
+    cx, 800, 56, tt, 3.6, 0.18);
+  const out = P(t, 15.1, 0.9, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ------- S4 · Paul (48–72) ------- */
+function s4(t){
+  const cx = W/2;
+  chapterNum('01', 'PAUL', 'ROMANS 4', SLATE, t);
+  if (t < 2.2) return;
+  const tt = t - 2.2;
+  ctx.fillStyle = INK;
+  ctx.font = font(560, 84, DISPLAY);
+  revealLines(['When was the righteousness credited?'], cx, 320, 96, tt, 0.1, 0);
+
+  // ---- timeline ----
+  const y = 560, x0 = 300, x1 = W-300;
+  const lp = P(tt, 0.9, 1.4, E.inOutQ);
+  if (lp > 0){
+    ctx.strokeStyle = 'rgba(43,36,26,0.45)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + (x1-x0)*lp, y); ctx.stroke();
+  }
+  const nodes = [
+    { fx: 0.09, label: 'Genesis 15', sub: 'he believed', hot: true,  t0: 1.6 },
+    { fx: 0.42, label: 'Circumcision', sub: 'years later', hot: false, t0: 2.5 },
+    { fx: 0.66, label: 'Isaac born',  sub: 'later still', hot: false, t0: 2.9 },
+    { fx: 0.90, label: 'The Law',     sub: 'centuries on', hot: false, t0: 3.3 },
+  ];
+  for (const n of nodes){
+    const np = P(tt, n.t0, 0.7, E.outBack);
+    if (np <= 0) continue;
+    const nx = x0 + (x1-x0)*n.fx;
+    ctx.save();
+    ctx.translate(nx, y); ctx.scale(np, np);
+    if (n.hot){
+      ctx.fillStyle = SLATE;
+      ctx.beginPath(); ctx.arc(0, 0, 15, 0, 7); ctx.fill();
+      ctx.strokeStyle = SLATE; ctx.lineWidth = 2;
+      const ring = P(tt, n.t0 + 0.5, 1.2, E.outC);
+      if (ring > 0){
+        ctx.globalAlpha = (1-ring) * 0.8;
+        ctx.beginPath(); ctx.arc(0, 0, 15 + ring*26, 0, 7); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    } else {
+      ctx.fillStyle = BG;
+      ctx.strokeStyle = 'rgba(43,36,26,0.5)'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(0, 0, 11, 0, 7); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.globalAlpha = Math.min(1, np);
+    ctx.textAlign = 'center';
+    ctx.font = font(n.hot ? 600 : 500, 34, SERIF);
+    ctx.fillStyle = n.hot ? SLATE : INK2;
+    ctx.fillText(n.label, nx, y + 66);
+    ctx.font = font(500, 27, SERIF, true);
+    ctx.fillStyle = n.hot ? SLATE : INK3;
+    ctx.fillText(n.sub, nx, y + 104);
+    ctx.globalAlpha = 1;
+  }
+  // "before" bracket over first node
+  const bp = P(tt, 4.0, 0.9, E.inOutC);
+  if (bp > 0){
+    ctx.save();
+    ctx.globalAlpha = bp;
+    ctx.font = font(600, 24, SANS);
+    ctx.fillStyle = SLATE; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const s = 'BEFORE  ANY  OF  IT';
+    const nx = x0 + (x1-x0)*0.09;
+    const tw2 = trackedWidth(s, 6);
+    tracked(s, nx - tw2/2, y - 90, 6, 'left');
+    ctx.strokeStyle = SLATE; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(nx, y - 66); ctx.lineTo(nx, y - 34); ctx.stroke();
+    ctx.restore();
+  }
+  // stars above (the promise)
+  const sp = P(tt, 1.9, 1.6, E.outC);
+  if (sp > 0){
+    const rnd = mulberry(4021);
+    ctx.fillStyle = BRONZE;
+    for (let i = 0; i < 14; i++){
+      const sx = 240 + rnd()*420, sy = 130 + rnd()*110, sr = 4 + rnd()*5;
+      const tw = 0.55 + 0.45*Math.sin(tt*1.7 + i*2.1);
+      ctx.globalAlpha = sp * tw * 0.75;
+      star(sx, sy, sr, i);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // annotation + takeaway
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 46, SERIF);
+  revealLines(['God made a promise. Abraham believed it.', 'The reckoning came first — attached to trust, not performance.'],
+    cx, 790, 62, tt, 5.0, 0.9);
+  takeaway('Righteousness comes by faith — before and apart from the deed.', SLATE, tt, 8.6);
+  const out = P(t, 23.1, 0.9, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* chapter number + name header used by S4/S5/S6 */
+function chapterNum(num, name, ref, accent, t){
+  const p = P(t, 0.35, 1.0, E.outQ);
+  if (p <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = p;
+  const cx = W/2;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.font = font(500, 132, DISPLAY, true);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = p * 0.34;
+  ctx.fillText(num, cx, 150 + (1-p)*30);
+  ctx.globalAlpha = p;
+  ctx.font = font(600, 27, SANS);
+  ctx.fillStyle = accent; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const s = name + '   ·   ' + ref;
+  const tw = trackedWidth(s, 7);
+  tracked(s, cx - tw/2, 222, 7, 'left');
+  ctx.restore();
+}
+
+/* takeaway banner */
+function takeaway(text, accent, t, t0){
+  const p = P(t, t0, 1.0, E.outQ);
+  if (p <= 0) return;
+  const cx = W/2;
+  ctx.save();
+  ctx.globalAlpha = p;
+  ctx.font = font(560, 50, DISPLAY, true);
+  const w = ctx.measureText(text).width;
+  const y = 950;
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = p * 0.13;
+  ctx.beginPath(); ctx.roundRect(cx - w/2 - 44, y - 52, w + 88, 84, 12); ctx.fill();
+  ctx.globalAlpha = p;
+  ctx.fillStyle = accent;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, cx, y + (1-p)*24);
+  ctx.restore();
+}
+
+/* mountain path shared by S5/S6 */
+const MTN = [
+  [180, 900], [420, 780], [560, 830], [780, 620], [960, 430],
+  [1120, 560], [1260, 500], [1430, 700], [1560, 660], [1740, 900]
+];
+
+function s5(t){
+  const cx = W/2;
+  chapterNum('02', 'JAMES', 'JAMES 2', TERRA, t);
+  if (t < 1.8) return;
+  const tt = t - 1.8;
+  ctx.fillStyle = INK;
+  ctx.font = font(560, 84, DISPLAY);
+  revealLines(['Genesis 22. The mountain.'], cx, 330, 96, tt, 0.1, 0);
+
+  // mountain drawn small on the left (scaled/translated local space)
+  const MS = 0.52, MDX = 10, MDY = 420;
+  const mp = P(tt, 0.7, 2.2, E.inOutQ);
+  ctx.save();
+  ctx.translate(MDX, MDY); ctx.scale(MS, MS);
+  if (mp >= 1){
+    const fillP = P(tt, 2.9, 1.0, E.inOutC);
+    if (fillP > 0){
+      ctx.save();
+      ctx.globalAlpha = fillP * 0.07;
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.moveTo(MTN[0][0], MTN[0][1]);
+      for (let i = 1; i < MTN.length; i++) ctx.lineTo(MTN[i][0], MTN[i][1]);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  ctx.strokeStyle = INK; ctx.lineWidth = 3 / MS * 1.1;
+  ctx.globalAlpha = 0.6;
+  drawPathPartial(MTN, mp);
+  ctx.globalAlpha = 1;
+  // altar at the summit (960, 430)
+  const ap = P(tt, 3.0, 0.8, E.outC);
+  if (ap > 0){
+    ctx.globalAlpha = ap;
+    ctx.strokeStyle = TERRA; ctx.lineWidth = 3 / MS;
+    ctx.strokeRect(935, 400 - 22*ap, 50, 20);
+    ctx.strokeRect(946, 384 - 22*ap, 28, 12);
+    ctx.globalAlpha = 1;
+  }
+  // rays from summit
+  const rp = P(tt, 3.6, 1.2, E.outC);
+  if (rp > 0){
+    ctx.strokeStyle = BRONZE; ctx.lineWidth = 2 / MS;
+    ctx.globalAlpha = rp * 0.7;
+    for (let i = 0; i < 5; i++){
+      const a = -Math.PI/2 + (i-2)*0.38;
+      const r0 = 80, r1 = 80 + 60*rp;
+      ctx.beginPath();
+      ctx.moveTo(960 + Math.cos(a)*r0, 360 + Math.sin(a)*r0);
+      ctx.lineTo(960 + Math.cos(a)*r1, 360 + Math.sin(a)*r1);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+
+  // text column on the right, left-aligned
+  const tx = 990;
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 46, SERIF);
+  revealLines(['Decades later, Abraham lays his son', 'on the altar. James says: here is', 'where Genesis 15:6 was fulfilled —',
+    'his faith completed by what he did.'],
+    tx, 470, 62, tt, 4.4, 0.8, 0.85, 'left');
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 40, SERIF, true);
+  revealLines(['“Justified” leans toward demonstrated —', 'shown to be genuine. Even the demons', 'believe God exists, and they shudder.'],
+    tx, 740, 54, tt, 8.6, 1.1, 0.85, 'left');
+  takeaway('Real faith is alive — the deed is its proof.', TERRA, tt, 12.2);
+  const out = P(t, 23.1, 0.9, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ------- S6 · Hebrews (96–112) ------- */
+function s6(t){
+  const cx = W/2;
+  // silhouette of the same mountain, filled faint olive (callback)
+  const mp = P(t, 0.5, 1.4, E.inOutC);
+  if (mp > 0){
+    ctx.save();
+    ctx.globalAlpha = mp * 0.13;
+    ctx.fillStyle = OLIVE;
+    ctx.beginPath();
+    ctx.moveTo(MTN[0][0], MTN[0][1]);
+    for (let i = 1; i < MTN.length; i++) ctx.lineTo(MTN[i][0], MTN[i][1]);
+    ctx.lineTo(1740, 1080); ctx.lineTo(180, 1080);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  chapterNum('03', 'HEBREWS', 'HEBREWS 11', OLIVE, t);
+  if (t < 1.6) return;
+  const tt = t - 1.6;
+  ctx.fillStyle = INK;
+  ctx.font = font(560, 76, DISPLAY);
+  revealLines(['The same moment, under a third heading.', 'Not works. Faith.'], cx, 350, 92, tt, 0.1, 0.9);
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 52, SERIF, true);
+  revealLines(['“By faith Abraham, when he was tested, offered up Isaac —',
+    'reasoning that God was able even to raise the dead.”'],
+    cx, 610, 72, tt, 3.2, 1.1);
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 42, SERIF);
+  revealLines(['Trust that does not collapse when God asks the unthinkable.'],
+    cx, 800, 54, tt, 6.4, 0);
+  takeaway('Faith is what holds on through the test.', OLIVE, tt, 8.6);
+  const out = P(t, 15.1, 0.9, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ------- S7 · Resolution (112–142) ------- */
+function s7(t){
+  const cx = W/2;
+  /* beat 1: 0–10.5 — the word doing two jobs */
+  if (t < 10.5){
+    const bt = t;
+    const holdOut = bt < 9.5 ? 1 : 1 - P(bt, 9.5, 0.8, E.inOutC);
+    ctx.save();
+    ctx.globalAlpha = holdOut;
+    kicker('WHY  THERE  IS  NO  CONTRADICTION', cx, 250, bt, 0.4, BRONZE);
+    ctx.fillStyle = INK;
+    ctx.font = font(560, 76, DISPLAY);
+    revealLines(['The word works is doing two different jobs.'], cx, 380, 90, bt, 1.0, 0);
+    // two chips
+    const chip = (x, title, body, accent, t0, strike) => {
+      const p = P(bt, t0, 1.0, E.outQ);
+      if (p <= 0) return;
+      ctx.save();
+      ctx.globalAlpha *= p;
+      ctx.translate(x, 560 + (1-p)*44);
+      ctx.fillStyle = CREAM;
+      ctx.save();
+      ctx.shadowColor = 'rgba(70,50,25,0.16)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 10;
+      ctx.beginPath(); ctx.roundRect(-330, 0, 660, 250, 10); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(138,109,74,0.5)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.roundRect(-330, 0, 660, 250, 10); ctx.stroke();
+      ctx.fillStyle = accent; ctx.textAlign = 'center';
+      ctx.font = font(600, 46, DISPLAY, true);
+      ctx.fillText(title, 0, 74);
+      ctx.fillStyle = INK2;
+      ctx.font = font(500, 34, SERIF);
+      wrap(body, 560).forEach((ln, i) => ctx.fillText(ln, 0, 132 + i*46));
+      if (strike){
+        const spr = P(bt, t0 + 2.6, 0.7, E.inOutC);
+        if (spr > 0){
+          ctx.strokeStyle = TERRA; ctx.lineWidth = 5; ctx.lineCap = 'round';
+          ctx.globalAlpha *= 0.85;
+          ctx.beginPath();
+          ctx.moveTo(-240, 60); ctx.lineTo(-240 + 480*spr, 74);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+    chip(cx - 400, 'Works as a claim', 'Deeds offered to purchase a standing — to put God in one’s debt.', INK, 2.4, true);
+    chip(cx + 400, 'Works as evidence', 'Deeds that flow out of a standing already given.', TERRA, 3.0, false);
+    ctx.fillStyle = INK;
+    ctx.font = font(500, 44, SERIF, true);
+    revealLines(['One attempts to purchase. The other is evidence of a purchase already made.'],
+      cx, 920, 56, bt, 6.2, 0);
+    ctx.restore();
+    return;
+  }
+  /* beat 2: 10.5–17 — the finished work */
+  if (t < 17){
+    const bt = t - 10.5;
+    const holdOut = bt < 5.6 ? 1 : 1 - P(bt, 5.6, 0.8, E.inOutC);
+    ctx.save();
+    ctx.globalAlpha = holdOut;
+    ctx.fillStyle = INK;
+    ctx.font = font(560, 72, DISPLAY);
+    revealLines(['One work in all of history settled anything', 'between a person and God —', 'and no human performed it.'],
+      cx, 420, 92, bt, 0.2, 0.75);
+    ctx.fillStyle = TERRA;
+    ctx.font = font(560, 54, DISPLAY, true);
+    revealLines(['The work of Christ is finished.'], cx, 780, 64, bt, 2.9, 0);
+    ctx.fillStyle = INK2;
+    ctx.font = font(500, 42, SERIF);
+    revealLines(['Every human act comes after it, in response to it.'], cx, 870, 54, bt, 3.7, 0);
+    ctx.restore();
+    return;
+  }
+  /* beat 3: 17–23.5 — no scale to balance */
+  if (t < 23.5){
+    const bt = t - 17;
+    const holdOut = bt < 5.2 ? 1 : 1 - P(bt, 5.2, 0.8, E.inOutC);
+    ctx.save();
+    ctx.globalAlpha = holdOut;
+    // balance scale line-drawing
+    const sp2 = P(bt, 0.2, 1.5, E.inOutQ);
+    ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    const sy = 300, sx = cx;
+    ctx.save();
+    ctx.globalAlpha *= 0.8;
+    drawPathPartial([[sx, sy+330], [sx, sy]], Math.min(1, sp2*2));           // pole
+    drawPathPartial([[sx-100, sy+340], [sx+100, sy+340]], Math.min(1, sp2*2)); // base
+    if (sp2 > 0.4){
+      const bp2 = clamp01((sp2 - 0.4)/0.6);
+      drawPathPartial([[sx-220, sy+40], [sx+220, sy+40]], bp2);              // beam
+      if (bp2 >= 1){
+        const hp = P(bt, 1.5, 0.7, E.outC);
+        for (const s of [-1, 1]){
+          const px = sx + 220*s, py = sy + 40;
+          ctx.beginPath();
+          ctx.moveTo(px, py); ctx.lineTo(px - 44, py + 90*hp);
+          ctx.moveTo(px, py); ctx.lineTo(px + 44, py + 90*hp);
+          ctx.stroke();
+          if (hp >= 1){
+            ctx.beginPath(); ctx.arc(px, py + 96, 48, 0.05*Math.PI, 0.95*Math.PI); ctx.stroke();
+          }
+        }
+        // FAITH / WORKS labels on pans
+        const lp2 = P(bt, 2.2, 0.6, E.outC);
+        if (lp2 > 0){
+          ctx.globalAlpha *= lp2;
+          ctx.font = font(600, 24, SANS); ctx.fillStyle = INK2; ctx.textAlign = 'center';
+          ctx.fillText('F A I T H', sx - 220, sy + 235);
+          ctx.fillText('W O R K S', sx + 220, sy + 235);
+          ctx.globalAlpha = holdOut * 0.8;
+        }
+      }
+    }
+    ctx.restore();
+    // strike through the whole scale
+    const xp = P(bt, 3.0, 0.7, E.inOutC);
+    if (xp > 0){
+      ctx.strokeStyle = TERRA; ctx.lineWidth = 7; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx - 300, sy + 300); ctx.lineTo(sx - 300 + 600*xp, sy + 300 - 320*xp);
+      ctx.stroke();
+    }
+    ctx.fillStyle = INK;
+    ctx.font = font(560, 78, DISPLAY);
+    revealLines(['There is no scale to balance.'], cx, 850, 90, bt, 3.4, 0);
+    ctx.fillStyle = INK2;
+    ctx.font = font(500, 42, SERIF, true);
+    revealLines(['That scale does not exist.'], cx, 930, 54, bt, 4.1, 0);
+    ctx.restore();
+    return;
+  }
+  /* beat 4: 23.5–30 — triptych */
+  {
+    const bt = t - 23.5;
+    const cols = [
+      { x: cx - 560, a: 'The reckoning', b: 'comes by trust', c: SLATE,  t0: 0.2 },
+      { x: cx,       a: 'The proof',     b: 'comes by works', c: TERRA,  t0: 0.55 },
+      { x: cx + 560, a: 'The endurance', b: 'comes by faith under fire', c: OLIVE, t0: 0.9 },
+    ];
+    for (const col of cols){
+      const p = P(bt, col.t0, 0.9, E.outQ);
+      if (p <= 0) continue;
+      ctx.save();
+      ctx.globalAlpha = p;
+      ctx.translate(col.x, 420 + (1-p)*40);
+      ctx.strokeStyle = col.c; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, -110); ctx.lineTo(0, -50); ctx.stroke();
+      ctx.fillStyle = col.c; ctx.textAlign = 'center';
+      ctx.font = font(600, 54, DISPLAY, true);
+      ctx.fillText(col.a, 0, 20);
+      ctx.fillStyle = INK2;
+      ctx.font = font(500, 38, SERIF);
+      wrap(col.b, 420).forEach((ln, i) => ctx.fillText(ln, 0, 80 + i*48));
+      ctx.restore();
+    }
+    ctx.fillStyle = INK;
+    ctx.font = font(560, 66, DISPLAY);
+    revealLines(['Three writers. Three vantage points.'], cx, 730, 80, bt, 2.2, 0);
+    const op = P(bt, 3.0, 1.0, E.outQ);
+    if (op > 0){
+      ctx.save();
+      ctx.globalAlpha = op;
+      ctx.fillStyle = TERRA;
+      ctx.font = font(600, 84, DISPLAY, true);
+      ctx.textAlign = 'center';
+      ctx.fillText('One righteousness.', cx, 850 + (1-op)*30);
+      ctx.restore();
+    }
+    const out = P(t, 29.1, 0.9, E.inOutC);
+    if (out > 0) fadeToBg(out);
+  }
+}
+
+/* ------- S8 · Close (142–156) ------- */
+function s8(t){
+  const cx = W/2;
+  kicker('GENESIS  15 : 6', cx, 330, t, 0.6, BRONZE);
+  ctx.fillStyle = INK;
+  ctx.font = font(500, 68, SERIF, true);
+  revealLines(['“Abraham believed God, and it was', 'credited to him as righteousness.”'],
+    cx, 520, 92, t, 1.2, 0.25);
+  // light sweep across the verse
+  const lsP = P(t, 3.4, 2.6, E.inOutC);
+  if (lsP > 0 && lsP < 1){
+    const lx = -500 + (W + 1000) * lsP;
+    const g = ctx.createLinearGradient(lx - 260, 0, lx + 260, 0);
+    g.addColorStop(0, 'rgba(255,246,220,0)');
+    g.addColorStop(0.5, 'rgba(255,246,220,0.55)');
+    g.addColorStop(1, 'rgba(255,246,220,0)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 380, W, 260);
+    ctx.restore();
+  }
+  ctx.fillStyle = INK2;
+  ctx.font = font(500, 44, SERIF);
+  revealLines(['Every one of them was turning that single sentence to the light.'],
+    cx, 740, 56, t, 5.6, 0);
+  // end mark
+  const ep = P(t, 8.6, 1.2, E.outQ);
+  if (ep > 0){
+    ctx.save();
+    ctx.globalAlpha = ep;
+    ctx.strokeStyle = BRONZE; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 170*ep, 830); ctx.lineTo(cx + 170*ep, 830);
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.font = font(560, 58, DISPLAY);
+    ctx.textAlign = 'center';
+    ctx.fillText('Faith ', cx - 46, 920);
+    ctx.font = font(500, 50, DISPLAY, true);
+    ctx.fillStyle = TERRA;
+    ctx.fillText('&', cx + 42, 918);
+    ctx.font = font(560, 58, DISPLAY);
+    ctx.fillStyle = INK;
+    ctx.textAlign = 'left';
+    ctx.fillText('Works', cx + 78, 920);
+    ctx.restore();
+  }
+  // final fade to parchment then dark-ish
+  const out = P(t, 12.6, 1.4, E.inOutC);
+  if (out > 0) fadeToBg(out);
+}
+
+/* ---------- global helpers ---------- */
+function fadeToBg(a){
+  ctx.save();
+  ctx.globalAlpha = a;
+  paintBg(0);
+  ctx.restore();
+}
+function paintBg(){
+  const g = ctx.createRadialGradient(W/2, H*0.42, 200, W/2, H*0.55, 1250);
+  g.addColorStop(0, BG);
+  g.addColorStop(1, BG_LO);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+const SCENES = [
+  { start: 0,   dur: 12, draw: s1 },
+  { start: 12,  dur: 20, draw: s2 },
+  { start: 32,  dur: 16, draw: s3 },
+  { start: 48,  dur: 24, draw: s4 },
+  { start: 72,  dur: 24, draw: s5 },
+  { start: 96,  dur: 16, draw: s6 },
+  { start: 112, dur: 30, draw: s7 },
+  { start: 142, dur: 14, draw: s8 },
+];
+/* chapter wipes at these boundaries */
+const WIPES = [
+  { at: 48,  color: SLATE },
+  { at: 72,  color: TERRA },
+  { at: 96,  color: OLIVE },
+  { at: 112, color: INK },
+];
+
+function render(gt){
+  ctx.save();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  paintBg();
+
+  // subtle global drift (Ken Burns) per scene
+  const scene = SCENES.find(s => gt >= s.start && gt < s.start + s.dur) || SCENES[SCENES.length-1];
+  const st = gt - scene.start;
+  const drift = 1 + 0.012 * (st / scene.dur);
+  ctx.translate(W/2, H/2); ctx.scale(drift, drift); ctx.translate(-W/2, -H/2);
+
+  ctx.textBaseline = 'alphabetic';
+  scene.draw(st);
+  ctx.restore();
+
+  // chapter wipes (drawn over content, screen space)
+  for (const wp of WIPES){
+    const p = clamp01((gt - (wp.at - 0.45)) / 0.9);
+    if (p <= 0 || p >= 1) continue;
+    const lead  = E.inOutQ(clamp01(p * 1.35)) * (W + 200);
+    const trail = E.inOutQ(clamp01((p - 0.28) * 1.39)) * (W + 200);
+    ctx.save();
+    ctx.fillStyle = wp.color;
+    ctx.beginPath();
+    ctx.moveTo(trail - 100, 0);
+    ctx.lineTo(lead - 100, 0);
+    ctx.lineTo(lead - 20, H);
+    ctx.lineTo(trail - 180, H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // grain
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.globalCompositeOperation = 'multiply';
+  const off = Math.floor(gt * 9) % 512;
+  for (let x = -512; x < W + 512; x += 512)
+    for (let y = -512; y < H + 512; y += 512)
+      ctx.drawImage(grainC, x + (off % 512) - 256, y + (off * 0.6 % 512) - 256);
+  ctx.restore();
+
+  // vignette
+  const vg = ctx.createRadialGradient(W/2, H/2, 520, W/2, H/2, 1250);
+  vg.addColorStop(0, 'rgba(60,42,20,0)');
+  vg.addColorStop(1, 'rgba(60,42,20,0.16)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+
+  // opening fade-in / final fade-out to warm dark
+  if (gt < 1.0){
+    ctx.fillStyle = BG;
+    ctx.globalAlpha = 1 - E.inOutC(gt / 1.0);
+    ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha = 1;
+  }
+  const tail = clamp01((gt - (DUR - 1.6)) / 1.6);
+  if (tail > 0){
+    ctx.fillStyle = '#211b12';
+    ctx.globalAlpha = E.inOutC(tail);
+    ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* ---------- API ---------- */
+window.SEEK = function(frame){
+  const gt = Math.min(frame, TOTAL_FRAMES - 1) / FPS;
+  render(gt);
+};
+
+window.READY = (async function(){
+  const load = async (fam, file, desc) => {
+    const f = new FontFace(fam, `url(fonts/${file})`, desc);
+    await f.load();
+    document.fonts.add(f);
+  };
+  await Promise.all([
+    load(DISPLAY, 'CormorantGaramond.ttf', { weight: '300 700' }),
+    load(DISPLAY, 'CormorantGaramond-Italic.ttf', { weight: '300 700', style: 'italic' }),
+    load(SERIF, 'EBGaramond.ttf', { weight: '400 800' }),
+    load(SERIF, 'EBGaramond-Italic.ttf', { weight: '400 800', style: 'italic' }),
+    load(SANS, 'Inter.ttf', { weight: '100 900' }),
+  ]);
+  render(0);
+  return true;
+})();
+
+/* live preview: ?play  |  jump: #t=seconds */
+if (location.search.includes('play')){
+  window.READY.then(() => {
+    const start = performance.now() - (parseFloat((location.hash.match(/t=([\d.]+)/)||[])[1]) || 0) * 1000;
+    (function loop(){
+      const gt = ((performance.now() - start) / 1000) % DUR;
+      render(gt);
+      requestAnimationFrame(loop);
+    })();
+  });
+}
+</script>
+</body>
+</html>
